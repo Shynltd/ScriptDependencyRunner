@@ -1,6 +1,6 @@
-# NPM Script Runner
+# Script & Dependency Runner
 
-Tìm và chạy script trong `package.json` thật nhanh, theo phong cách JetBrains. Hỗ trợ npm, yarn, pnpm, bun và monorepo.
+Chạy và debug script trong `package.json` ngay từ thanh trạng thái, theo phong cách JetBrains, và cài dependency còn thiếu cho Node.js lẫn Python chỉ với một cú bấm. Hỗ trợ npm, yarn, pnpm, bun, pip, venv và monorepo.
 
 ## Cách dùng
 

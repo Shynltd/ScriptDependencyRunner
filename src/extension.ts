@@ -112,7 +112,7 @@ export function activate(context: vscode.ExtensionContext) {
   };
 
   const status = vscode.window.createStatusBarItem('npmScriptRunner.status', vscode.StatusBarAlignment.Left, 0);
-  status.name = 'NPM Script Runner';
+  status.name = 'Script & Dependency Runner';
   const updateStatus = async () => {
     const packages = await scanner.packages();
     if (!packages.length && !installer.missing.length) {

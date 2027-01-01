@@ -76,7 +76,7 @@ export class Installer implements vscode.Disposable {
         this.update([]);
       }
     } catch (error) {
-      console.error('NPM Script Runner: dependency scan failed', error);
+      console.error('Script & Dependency Runner: dependency scan failed', error);
     }
     if (!this.disposed) {
       this.timer = setTimeout(() => void this.poll(), POLL_MS);

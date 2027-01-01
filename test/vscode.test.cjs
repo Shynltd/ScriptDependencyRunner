@@ -2,6 +2,7 @@ const vscode = require('vscode');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const manifest = require('../package.json');
 
 const OUT = path.join(__dirname, 'fixture', 'out.json');
 
@@ -153,7 +154,7 @@ async function testPython(installer) {
 
 exports.run = async () => {
   fs.rmSync(OUT, { force: true });
-  const { scanner, runner, installer, buildItems, buildHover } = await vscode.extensions.getExtension('local-dev.npm-script-runner').activate();
+  const { scanner, runner, installer, buildItems, buildHover } = await vscode.extensions.getExtension(`${manifest.publisher}.${manifest.name}`).activate();
 
   const packages = await scanner.packages();
   assert.deepEqual(packages.map((p) => [p.label, p.manager]), [['fixture-root', 'npm'], ['web', 'yarn']]);

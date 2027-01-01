@@ -1,9 +1,9 @@
 {
-  "name": "npm-script-runner",
-  "displayName": "NPM Script Runner",
-  "description": "Search and run package.json scripts quickly, JetBrains style, and install missing Node and Python dependencies. Supports npm, yarn, pnpm, bun, pip and monorepos.",
-  "version": "0.7.0",
-  "publisher": "local-dev",
+  "name": "script-dependency-runner",
+  "displayName": "Script & Dependency Runner",
+  "description": "Run and debug package.json scripts from the status bar, and install missing Node.js and Python dependencies in one click. Supports npm, yarn, pnpm, bun, pip, virtual environments and monorepos.",
+  "version": "1.0.0",
+  "publisher": "DaiLT",
   "private": true,
   "license": "MIT",
   "engines": {
@@ -40,44 +40,44 @@
       {
         "command": "npmScriptRunner.run",
         "title": "Run Script...",
-        "category": "NPM Script Runner",
+        "category": "Script & Dependency Runner",
         "icon": "$(search)"
       },
       {
         "command": "npmScriptRunner.debug",
         "title": "Debug Script...",
-        "category": "NPM Script Runner"
+        "category": "Script & Dependency Runner"
       },
       {
         "command": "npmScriptRunner.rerun",
         "title": "Rerun Last Script",
-        "category": "NPM Script Runner",
+        "category": "Script & Dependency Runner",
         "icon": "$(debug-restart)"
       },
       {
         "command": "npmScriptRunner.stop",
         "title": "Stop Script...",
-        "category": "NPM Script Runner"
+        "category": "Script & Dependency Runner"
       },
       {
         "command": "npmScriptRunner.install",
         "title": "Install Dependencies",
-        "category": "NPM Script Runner"
+        "category": "Script & Dependency Runner"
       },
       {
         "command": "npmScriptRunner.createVenv",
         "title": "Create Python Virtual Environment",
-        "category": "NPM Script Runner"
+        "category": "Script & Dependency Runner"
       },
       {
         "command": "npmScriptRunner.createRequirements",
         "title": "Create Python requirements.txt",
-        "category": "NPM Script Runner"
+        "category": "Script & Dependency Runner"
       },
       {
         "command": "npmScriptRunner.refresh",
         "title": "Refresh",
-        "category": "NPM Script Runner",
+        "category": "Script & Dependency Runner",
         "icon": "$(refresh)"
       },
       {
@@ -171,7 +171,7 @@
       }
     ],
     "configuration": {
-      "title": "NPM Script Runner",
+      "title": "Script & Dependency Runner",
       "properties": {
         "npmScriptRunner.packageManager": {
           "type": "string",
