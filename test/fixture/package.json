@@ -1,0 +1,9 @@
+{
+  "name": "fixture-root",
+  "packageManager": "npm@10.0.0",
+  "scripts": {
+    "echo args": "node write.js",
+    "fail": "node -e \"process.exit(3)\"",
+    "serve": "node -e \"setInterval(()=>{},1000)\""
+  }
+}
