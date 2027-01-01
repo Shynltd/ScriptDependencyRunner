@@ -1,0 +1,233 @@
+{
+  "name": "script-dependency-runner",
+  "displayName": "Script & Dependency Runner",
+  "description": "Run and debug package.json scripts from the status bar, and install missing Node.js and Python dependencies in one click. Supports npm, yarn, pnpm, bun, pip, virtual environments and monorepos.",
+  "version": "1.0.0",
+  "publisher": "DaiLT",
+  "private": true,
+  "license": "SEE LICENSE IN LICENSE",
+  "icon": "images/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Shynltd/ScriptRunner.git"
+  },
+  "homepage": "https://github.com/Shynltd/ScriptRunner#readme",
+  "bugs": {
+    "url": "https://github.com/Shynltd/ScriptRunner/issues"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "npm",
+    "scripts",
+    "package.json",
+    "jetbrains",
+    "runner",
+    "python",
+    "venv"
+  ],
+  "main": "./dist/extension.js",
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Running scripts executes code from the workspace."
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "npmScriptRunner.run",
+        "title": "Run Script...",
+        "category": "Script & Dependency Runner",
+        "icon": "$(search)"
+      },
+      {
+        "command": "npmScriptRunner.debug",
+        "title": "Debug Script...",
+        "category": "Script & Dependency Runner"
+      },
+      {
+        "command": "npmScriptRunner.rerun",
+        "title": "Rerun Last Script",
+        "category": "Script & Dependency Runner",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "npmScriptRunner.stop",
+        "title": "Stop Script...",
+        "category": "Script & Dependency Runner"
+      },
+      {
+        "command": "npmScriptRunner.install",
+        "title": "Install Dependencies",
+        "category": "Script & Dependency Runner"
+      },
+      {
+        "command": "npmScriptRunner.createVenv",
+        "title": "Create Python Virtual Environment",
+        "category": "Script & Dependency Runner"
+      },
+      {
+        "command": "npmScriptRunner.createRequirements",
+        "title": "Create Python requirements.txt",
+        "category": "Script & Dependency Runner"
+      },
+      {
+        "command": "npmScriptRunner.refresh",
+        "title": "Refresh",
+        "category": "Script & Dependency Runner",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "npmScriptRunner.item.run",
+        "title": "Run",
+        "icon": "$(play)"
+      },
+      {
+        "command": "npmScriptRunner.item.restart",
+        "title": "Restart",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "npmScriptRunner.item.debug",
+        "title": "Debug",
+        "icon": "$(debug-alt)"
+      },
+      {
+        "command": "npmScriptRunner.item.stop",
+        "title": "Stop",
+        "icon": "$(debug-stop)"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "npmScriptRunner.run",
+        "key": "alt+shift+f10"
+      },
+      {
+        "command": "npmScriptRunner.debug",
+        "key": "alt+shift+f9"
+      },
+      {
+        "command": "npmScriptRunner.rerun",
+        "key": "ctrl+shift+f10"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "npmScriptRunner.item.run",
+          "when": "false"
+        },
+        {
+          "command": "npmScriptRunner.item.restart",
+          "when": "false"
+        },
+        {
+          "command": "npmScriptRunner.item.debug",
+          "when": "false"
+        },
+        {
+          "command": "npmScriptRunner.item.stop",
+          "when": "false"
+        }
+      ]
+    },
+    "taskDefinitions": [
+      {
+        "type": "npmScriptRunner",
+        "required": [
+          "script",
+          "dir"
+        ],
+        "properties": {
+          "script": {
+            "type": "string",
+            "description": "Script name"
+          },
+          "dir": {
+            "type": "string",
+            "description": "URI of the folder containing package.json"
+          }
+        }
+      },
+      {
+        "type": "npmScriptRunnerInstall",
+        "required": [
+          "dir"
+        ],
+        "properties": {
+          "dir": {
+            "type": "string",
+            "description": "Project whose dependencies are installed"
+          },
+          "step": {
+            "type": "string",
+            "description": "Installation step"
+          }
+        }
+      }
+    ],
+    "configuration": {
+      "title": "Script & Dependency Runner",
+      "properties": {
+        "npmScriptRunner.packageManager": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "npm",
+            "yarn",
+            "pnpm",
+            "bun"
+          ],
+          "default": "auto",
+          "scope": "resource",
+          "description": "Package manager used to run scripts. \"auto\" uses the packageManager field, then the nearest lockfile, then npm."
+        },
+        "npmScriptRunner.exclude": {
+          "type": "string",
+          "default": "**/{node_modules,.venv,venv,site-packages,bower_components,.git,dist,build,out,.next,.nuxt,coverage,.vscode-test}/**",
+          "description": "Glob of folders ignored when looking for package.json, requirements.txt and Python files."
+        },
+        "npmScriptRunner.codeLens": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show Run / Stop above each script in package.json."
+        },
+        "npmScriptRunner.checkDependencies": {
+          "type": "boolean",
+          "default": true,
+          "description": "Scan the opened projects continuously and offer to install missing dependencies."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --target=node20 --main-fields=module,main",
+    "watch": "npm run build -- --sourcemap --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run typecheck && node --test test/*.test.ts",
+    "test:vscode": "npm run build && node test/run-vscode.mjs",
+    "package": "npm test && npm run build -- --minify && vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "@types/vscode": "^1.90.0",
+    "@vscode/test-electron": "^4.0.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "jsonc-parser": "^3.3.1",
+    "typescript": "^5.9.3"
+  }
+}

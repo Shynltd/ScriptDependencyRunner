@@ -1,0 +1,4 @@
+{
+  "name": "web",
+  "scripts": { "dev": "cross-env NODE_ENV=development A=<b>x</b> vite --host 0.0.0.0 --port 3000 | tee **log**" }
+}
