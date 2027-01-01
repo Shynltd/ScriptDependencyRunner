@@ -1,8 +1,8 @@
 {
   "name": "npm-script-runner",
   "displayName": "NPM Script Runner",
-  "description": "Search and run package.json scripts quickly, JetBrains style. Supports npm, yarn, pnpm, bun and monorepos.",
-  "version": "0.5.1",
+  "description": "Search and run package.json scripts quickly, JetBrains style, and install missing Node and Python dependencies. Supports npm, yarn, pnpm, bun, pip and monorepos.",
+  "version": "0.7.0",
   "publisher": "local-dev",
   "private": true,
   "license": "MIT",
@@ -17,7 +17,9 @@
     "scripts",
     "package.json",
     "jetbrains",
-    "runner"
+    "runner",
+    "python",
+    "venv"
   ],
   "main": "./dist/extension.js",
   "extensionKind": [
@@ -60,6 +62,16 @@
       {
         "command": "npmScriptRunner.install",
         "title": "Install Dependencies",
+        "category": "NPM Script Runner"
+      },
+      {
+        "command": "npmScriptRunner.createVenv",
+        "title": "Create Python Virtual Environment",
+        "category": "NPM Script Runner"
+      },
+      {
+        "command": "npmScriptRunner.createRequirements",
+        "title": "Create Python requirements.txt",
         "category": "NPM Script Runner"
       },
       {
@@ -149,7 +161,11 @@
         "properties": {
           "dir": {
             "type": "string",
-            "description": "URI of the folder where dependencies are installed"
+            "description": "Project whose dependencies are installed"
+          },
+          "step": {
+            "type": "string",
+            "description": "Installation step"
           }
         }
       }
@@ -172,8 +188,8 @@
         },
         "npmScriptRunner.exclude": {
           "type": "string",
-          "default": "**/{node_modules,bower_components,.git,dist,build,out,.next,.nuxt,coverage,.vscode-test}/**",
-          "description": "Glob of folders ignored when looking for package.json files."
+          "default": "**/{node_modules,.venv,venv,site-packages,bower_components,.git,dist,build,out,.next,.nuxt,coverage,.vscode-test}/**",
+          "description": "Glob of folders ignored when looking for package.json, requirements.txt and Python files."
         },
         "npmScriptRunner.codeLens": {
           "type": "boolean",
@@ -192,7 +208,7 @@
     "build": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --target=node20 --main-fields=module,main",
     "watch": "npm run build -- --sourcemap --watch",
     "typecheck": "tsc --noEmit",
-    "test": "npm run typecheck && node --test test/core.test.ts",
+    "test": "npm run typecheck && node --test test/*.test.ts",
     "test:vscode": "npm run build && node test/run-vscode.mjs",
     "package": "npm test && npm run build -- --minify && vsce package --no-dependencies --allow-missing-repository"
   },

@@ -58,7 +58,7 @@ async function testInstall(installer) {
       ['tool', 'pnpm install --ignore-workspace', 'dep'],
       ['app-yarn', 'yarn install', 'dep'],
     ];
-    const summary = () => installer.missing.map((m) => [m.label, [m.manager, ...m.args].join(' '), m.missing.join()]);
+    const summary = () => installer.missing.map((m) => [m.label, m.command, m.missing.join()]);
     // No explicit call: the continuous scan has to notice the new projects.
     await until('continuous scan', () => installer.missing.length >= expected.length).catch(() => {});
     assert.deepEqual(summary(), expected);
@@ -68,10 +68,84 @@ async function testInstall(installer) {
     console.log(`ok scan takes ${((performance.now() - start) / 50).toFixed(2)} ms`);
     console.log('ok missing dependencies detected');
 
-    await installer.install(found.find((m) => m.manager === 'npm'));
+    await installer.install(found.find((m) => m.command === 'npm install'));
     await until('npm install', () => !installer.missing.some((m) => m.label === 'app-npm'));
     assert.ok(fs.existsSync(path.join(TMP, 'npm/node_modules/dep/package.json')));
     console.log('ok install');
+  } finally {
+    fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
+}
+
+// Offline: the only installed package is a tiny wheel written by make.py.
+async function testPython(installer) {
+  const dir = path.join(TMP, 'py');
+  const write = (file, content = '') => {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), content);
+  };
+  const site = (venv) => (process.platform === 'win32' ? `${venv}/Lib/site-packages` : `${venv}/lib/python3.12/site-packages`);
+  const state = () =>
+    Object.fromEntries(installer.missing.filter((m) => m.manifest.path.includes('/py/')).map((m) => [m.label, [m.command, m.missing.join()]]));
+  try {
+    write('wheels/make.py', [
+      'import zipfile',
+      'z = zipfile.ZipFile("demo_pkg-1.0-py3-none-any.whl", "w")',
+      'z.writestr("demo_pkg.py", "")',
+      'z.writestr("demo_pkg-1.0.dist-info/METADATA", "Metadata-Version: 2.1\\nName: demo-pkg\\nVersion: 1.0\\n")',
+      'z.writestr("demo_pkg-1.0.dist-info/WHEEL", "Wheel-Version: 1.0\\nGenerator: t\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n")',
+      'z.writestr("demo_pkg-1.0.dist-info/RECORD", "")',
+      'z.close()',
+    ].join('\n'));
+    require('node:child_process').execFileSync('python', ['make.py'], { cwd: path.join(dir, 'wheels') });
+    // No environment; the package is declared in an included file.
+    write('new/requirements.txt', '--no-index\n--find-links ../wheels\n-r base.txt\n');
+    write('new/base.txt', 'Demo.Pkg==1.0\n');
+    // Existing environment: one package missing, one outdated, one fine.
+    write('old/requirements.txt', 'flask\nrequests==2.31.0\nnumpy>=1\n');
+    write('old/venv/pyvenv.cfg', 'include-system-site-packages = false\n');
+    write(`old/${site('venv')}/pip-24.0.dist-info/METADATA`);
+    write(`old/${site('venv')}/requests-2.30.0.dist-info/METADATA`);
+    write(`old/${site('venv')}/numpy-2.0.0.dist-info/METADATA`);
+    // Created by uv, without pip.
+    write('uv/requirements.txt', 'flask\n');
+    write('uv/.venv/pyvenv.cfg', 'uv = 0.5.0\n');
+    // No requirements.txt: third-party imports, one installed and one not.
+    write('wheels/pyproject.toml');
+    write('gen/src/main.py', 'import os, demo_mod\nimport cv2\nfrom helper import x\n');
+    write('gen/src/helper.py', 'x = 1\n');
+    write('gen/.venv/pyvenv.cfg', 'include-system-site-packages = false\n');
+    write(`gen/${site('.venv')}/Demo_Pkg-1.0.dist-info/METADATA`, 'Name: Demo-Pkg\nVersion: 1.0\n');
+    write(`gen/${site('.venv')}/Demo_Pkg-1.0.dist-info/RECORD`, 'demo_mod/__init__.py,,\nDemo_Pkg-1.0.dist-info/METADATA,,\n');
+    // Managed by another tool.
+    write('poetry/requirements.txt', 'flask\n');
+    write('poetry/poetry.lock');
+
+    await until('python scan', () => Object.keys(state()).length >= 4);
+    assert.deepEqual(state(), {
+      new: ['create .venv and pip install', 'Demo.Pkg==1.0'],
+      gen: ['create requirements.txt', 'requirements.txt'],
+      old: ['pip install -r requirements.txt', 'flask,requests==2.31.0'],
+      uv: ['uv pip install -r requirements.txt', 'flask'],
+    });
+    console.log('ok python requirements checked');
+
+    const generated = path.join(dir, 'gen/requirements.txt');
+    const target = installer.missing.find((m) => m.label === 'gen');
+    await installer.install(target);
+    const content = fs.readFileSync(generated, 'utf8');
+    assert.match(content, /^Demo-Pkg==1\.0\n\n# Not installed.*\nopencv-python\n$/);
+    // Running it again must not overwrite edits.
+    fs.writeFileSync(generated, 'Demo-Pkg==1.0\n');
+    await installer.install(target);
+    assert.equal(fs.readFileSync(generated, 'utf8'), 'Demo-Pkg==1.0\n');
+    await until('requirements recognized', () => !state().gen);
+    console.log('ok requirements.txt created');
+
+    assert.equal(await installer.install(installer.missing.find((m) => m.label === 'new')), true);
+    await until('venv installed', () => !state().new);
+    assert.ok(fs.existsSync(path.join(dir, 'new/.venv/pyvenv.cfg')));
+    console.log('ok venv created and requirements installed');
   } finally {
     fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
@@ -129,6 +203,7 @@ exports.run = async () => {
   fs.rmSync(OUT, { force: true });
 
   await testInstall(installer);
+  await testPython(installer);
 
   const defaults = await vscode.workspace.openTextDocument(vscode.Uri.parse('vscode://defaultsettings/keybindings.json'));
   const ours = defaults.getText().split('\n').filter((l) => /"(alt\+shift|shift\+alt|ctrl\+shift)\+f(9|10)"/.test(l));

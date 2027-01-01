@@ -110,7 +110,7 @@ export class Scanner implements vscode.Disposable {
 
   constructor() {
     const watcher = vscode.workspace.createFileSystemWatcher(
-      `**/{package.json,pnpm-workspace.yaml,${LOCKFILES.map(([file]) => file).join(',')}}`,
+      `**/{package.json,pnpm-workspace.yaml,requirements.txt,${LOCKFILES.map(([file]) => file).join(',')}}`,
     );
     const onFile = (uri: vscode.Uri) => {
       // Installing dependencies touches thousands of package.json files.

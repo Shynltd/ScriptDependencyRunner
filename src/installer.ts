@@ -1,8 +1,6 @@
-import { readdir } from 'node:fs/promises';
-import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { LOCKFILES, matchesWorkspace, parsePackageJson, parsePnpmWorkspace, type PackageManager } from './core.ts';
-import { detectManager, listNames, readText, type Scanner } from './scanner.ts';
+import { createLister, type DependencySource, type InstallStep, type MissingInstall } from './dependencies.ts';
+import type { Scanner } from './scanner.ts';
 import { encodeKey } from './ui.ts';
 
 const TASK_TYPE = 'npmScriptRunnerInstall';
@@ -17,144 +15,13 @@ const MAX_POPUPS = 3;
  * Popups have no title and ignore line breaks, so the first line is padded with
  * non-breaking spaces until the rest of the message wraps to the second line.
  */
-const POPUP_TITLE = `Install dependencies${'\u00a0'.repeat(55)}`;
+const TITLE_PADDING = '\u00a0'.repeat(55);
 /** VS Code hides an unanswered popup after about 10 seconds, which frees its place. */
 const POPUP_MS = 12_000;
 
-/** A folder where "install" runs, with every package that it covers. */
-interface Project {
-  root: vscode.Uri;
-  folder: vscode.WorkspaceFolder;
-  label: string;
-  manager: PackageManager;
-  args: string[];
-  members: Array<{ dir: vscode.Uri; dependencies: string[]; /** Last folder searched for node_modules. */ top: vscode.Uri }>;
-}
-
-export interface MissingInstall extends Project {
-  /** Declared packages that are not in node_modules. */
-  missing: string[];
-  hasModules: boolean;
-}
-
-const commandOf = ({ manager, args }: Project) => [manager, ...args].join(' ');
-const manifestOf = ({ root }: Project) => vscode.Uri.joinPath(root, 'package.json');
-
-/** Finds the monorepo root whose workspace patterns include `dir`, if any. */
-async function findWorkspaceRoot(dir: vscode.Uri): Promise<{ root?: vscode.Uri; insidePnpmWorkspace: boolean }> {
-  let insidePnpmWorkspace = false;
-  let names = await listNames(dir);
-  for (let current = dir; !names.has('.git'); ) {
-    const parent = vscode.Uri.joinPath(current, '..');
-    if (parent.path === current.path) {
-      break;
-    }
-    current = parent;
-    names = await listNames(current);
-    let patterns: string[] | undefined;
-    if (names.has('pnpm-workspace.yaml')) {
-      insidePnpmWorkspace = true;
-      patterns = parsePnpmWorkspace((await readText(vscode.Uri.joinPath(current, 'pnpm-workspace.yaml'))) ?? '');
-    } else if (names.has('package.json')) {
-      patterns = parsePackageJson((await readText(vscode.Uri.joinPath(current, 'package.json'))) ?? '').workspaces;
-    }
-    const relative = dir.path.slice(current.path.replace(/\/?$/, '/').length);
-    if (patterns && matchesWorkspace(patterns, relative)) {
-      return { root: current, insidePnpmWorkspace };
-    }
-  }
-  return { insidePnpmWorkspace };
-}
-
-async function loadProjects(): Promise<Project[]> {
-  const exclude = vscode.workspace.getConfiguration('npmScriptRunner').get<string>('exclude') || undefined;
-  const uris = await vscode.workspace.findFiles('**/package.json', exclude);
-  const projects = new Map<string, Project>();
-  await Promise.all(
-    uris.map(async (uri) => {
-      const folder = vscode.workspace.getWorkspaceFolder(uri);
-      const { dependencies } = parsePackageJson((await readText(uri)) ?? '');
-      if (!folder || !dependencies.length) {
-        return;
-      }
-      const dir = vscode.Uri.joinPath(uri, '..');
-      const workspace = await findWorkspaceRoot(dir);
-      const root = workspace.root ?? dir;
-      const [names, manager, rootText] = await Promise.all([
-        listNames(root),
-        detectManager(root),
-        readText(vscode.Uri.joinPath(root, 'package.json')),
-      ]);
-      // A nested package with no lockfile of its own may rely on a parent's node_modules.
-      const standalone = workspace.root || LOCKFILES.some(([file]) => names.has(file));
-      const key = root.toString();
-      let project = projects.get(key);
-      if (!project) {
-        // pnpm would otherwise install the surrounding workspace instead of this package.
-        const ignoreWorkspace = manager === 'pnpm' && !workspace.root && workspace.insidePnpmWorkspace;
-        project = {
-          root,
-          folder,
-          label: parsePackageJson(rootText ?? '').name ?? root.path.split('/').pop()!,
-          manager,
-          args: ['install', ...(ignoreWorkspace && !names.has('pnpm-workspace.yaml') ? ['--ignore-workspace'] : [])],
-          members: [],
-        };
-        projects.set(key, project);
-      }
-      project.members.push({ dir, dependencies, top: standalone ? root : folder.uri });
-    }),
-  );
-  return [...projects.values()].sort((a, b) => a.root.path.localeCompare(b.root.path));
-}
-
-/** Lists folders at most once per scan. */
-function createLister() {
-  const cache = new Map<string, Promise<Set<string>>>();
-  return (path: string): Promise<Set<string>> => {
-    let names = cache.get(path);
-    if (!names) {
-      names = readdir(path).then(
-        (list) => new Set(list),
-        () => new Set<string>(),
-      );
-      cache.set(path, names);
-    }
-    return names;
-  };
-}
-
-async function inspect(project: Project, list: ReturnType<typeof createLister>): Promise<MissingInstall | undefined> {
-  const rootNames = await list(project.root.fsPath);
-  // Yarn Plug'n'Play has no node_modules.
-  if (!rootNames.has('package.json') || rootNames.has('.pnp.cjs') || rootNames.has('.pnp.js')) {
-    return undefined;
-  }
-  const missing = new Set<string>();
-  for (const { dir, dependencies, top } of project.members) {
-    const modules: string[] = [];
-    for (let current = dir; ; current = vscode.Uri.joinPath(current, '..')) {
-      modules.push(join(current.fsPath, 'node_modules'));
-      // toString() normalizes the case of Windows drive letters, unlike path.
-      if (current.toString() === top.toString() || current.path === '/') {
-        break;
-      }
-    }
-    for (const name of dependencies) {
-      const [scope, scoped] = name.split('/');
-      let found = false;
-      for (const path of modules) {
-        found ||= scoped ? (await list(join(path, scope))).has(scoped) : (await list(path)).has(name);
-      }
-      if (!found) {
-        missing.add(name);
-      }
-    }
-  }
-  return missing.size
-    ? { ...project, missing: [...missing].sort(), hasModules: rootNames.has('node_modules') }
-    : undefined;
-}
+/** The workspace folder itself has no relative path, so its name is used. */
+const pathOf = ({ manifest, folder }: MissingInstall) =>
+  manifest.toString() === folder.uri.toString() ? folder.name : vscode.workspace.asRelativePath(manifest);
 
 /** Scans continuously and offers to install missing dependencies, with one popup per project. */
 export class Installer implements vscode.Disposable {
@@ -162,9 +29,9 @@ export class Installer implements vscode.Disposable {
   readonly onDidChange = this.changed.event;
   /** Result of the last scan. */
   missing: MissingInstall[] = [];
-  private projects?: Promise<Project[]>;
   private signature = '';
   private readonly installing = new Set<string>();
+  private readonly restored = new Set<string>();
   /** How many scans in a row reported the same missing packages. */
   private readonly stable = new Map<string, { missing: string; scans: number }>();
   /** Packages the user was already told about. Forgotten once the project is installed. */
@@ -177,18 +44,21 @@ export class Installer implements vscode.Disposable {
 
   constructor(
     scanner: Scanner,
+    private readonly sources: DependencySource[],
     private readonly state: vscode.Memento,
   ) {
     for (const { task } of vscode.tasks.taskExecutions) {
       if (task.definition.type === TASK_TYPE) {
         this.installing.add(task.definition.dir);
+        this.restored.add(task.definition.dir);
       }
     }
     this.disposables.push(
-      scanner.onDidChange(() => (this.projects = undefined)),
+      scanner.onDidChange(() => sources.forEach((source) => source.invalidate())),
+      // Installations started before a window reload. Others are handled by install().
       vscode.tasks.onDidEndTask(({ execution }) => {
         const { type, dir } = execution.task.definition;
-        if (type === TASK_TYPE) {
+        if (type === TASK_TYPE && this.restored.delete(dir)) {
           this.installing.delete(dir);
           this.stable.delete(dir);
         }
@@ -214,23 +84,14 @@ export class Installer implements vscode.Disposable {
   }
 
   async scan(): Promise<MissingInstall[]> {
-    const loading = (this.projects ??= loadProjects());
-    let projects: Project[];
-    try {
-      projects = await loading;
-    } catch (error) {
-      this.projects = undefined;
-      throw error;
-    }
     const list = createLister();
-    const results = await Promise.all(projects.map((project) => inspect(project, list)));
-    this.update(results.filter((r) => r !== undefined));
+    this.update((await Promise.all(this.sources.map((source) => source.scan(list)))).flat());
     return this.missing;
   }
 
   private update(missing: MissingInstall[]): void {
     this.missing = missing;
-    const signature = JSON.stringify(missing.map((m) => [m.root.toString(), commandOf(m)]));
+    const signature = JSON.stringify(missing.map((m) => [m.key, m.command]));
     // Refreshing the status bar on every scan would disturb its open hover.
     if (signature !== this.signature) {
       this.signature = signature;
@@ -239,7 +100,7 @@ export class Installer implements vscode.Disposable {
   }
 
   private prompt(): void {
-    const current = new Set(this.missing.map((m) => m.root.toString()));
+    const current = new Set(this.missing.map((m) => m.key));
     for (const key of [...this.asked.keys(), ...this.stable.keys()]) {
       if (!current.has(key)) {
         this.asked.delete(key);
@@ -248,7 +109,7 @@ export class Installer implements vscode.Disposable {
     }
     const muted = this.state.get<string[]>(MUTED_KEY, []);
     for (const target of this.missing) {
-      const key = target.root.toString();
+      const { key } = target;
       const missing = target.missing.join();
       const previous = this.stable.get(key);
       const scans = previous?.missing === missing ? previous.scans + 1 : 1;
@@ -264,31 +125,28 @@ export class Installer implements vscode.Disposable {
   }
 
   private async ask(target: MissingInstall): Promise<void> {
-    const uri = manifestOf(target);
+    const { key, manifest, title, detail, button } = target;
     // Brackets would break the link syntax of notifications.
-    const path = vscode.workspace.asRelativePath(uri).replace(/[[\]]/g, '');
-    const args = encodeURIComponent(JSON.stringify([encodeKey(uri.toString())]));
+    const path = pathOf(target).replace(/[[\]]/g, '');
+    const args = encodeURIComponent(JSON.stringify([encodeKey(manifest.toString())]));
     const link = `[${path}](command:npmScriptRunner.openManifest?${args})`;
-    const shown = target.missing.slice(0, 3).join(', ');
-    const rest = target.missing.length > 3 ? ` and ${target.missing.length - 3} more` : '';
-    const message = `${POPUP_TITLE} From\u00a0${link}${target.hasModules ? ` (missing ${shown}${rest})` : ''}`;
-    const install = `Run "${commandOf(target)}"`;
+    const message = `${title}${TITLE_PADDING} From\u00a0${link}${detail ? ` (${detail})` : ''}`;
     const never = "Don't ask again";
-    const key = target.root.toString();
     const timer = setTimeout(() => this.popups.delete(key), POPUP_MS);
     clearTimeout(this.popups.get(key));
     this.popups.set(key, timer);
-    const answer = await vscode.window.showInformationMessage(message, install, never);
+    const answer = await vscode.window.showInformationMessage(message, button, never);
     clearTimeout(timer);
     if (this.popups.get(key) === timer) {
       this.popups.delete(key);
     }
-    if (answer === install) {
+    if (answer === button) {
       // The popup may be old: VS Code offers no way to close it after an install elsewhere.
-      if ((await this.scan()).some((m) => m.root.toString() === key)) {
-        await this.install(target);
+      const current = (await this.scan()).find((m) => m.key === key);
+      if (current) {
+        await this.install(current);
       } else {
-        void vscode.window.showInformationMessage(`Dependencies of ${path} are already installed.`);
+        void vscode.window.showInformationMessage(`Nothing left to do for ${path}.`);
       }
     } else if (answer === never) {
       await this.state.update(MUTED_KEY, [...new Set([...this.state.get<string[]>(MUTED_KEY, []), key])]);
@@ -308,8 +166,8 @@ export class Installer implements vscode.Disposable {
         ? [{ target: missing[0] }]
         : await vscode.window.showQuickPick(
             missing.map((target) => ({
-              label: vscode.workspace.asRelativePath(manifestOf(target)),
-              description: commandOf(target),
+              label: pathOf(target),
+              description: target.command,
               picked: true,
               target,
             })),
@@ -318,27 +176,63 @@ export class Installer implements vscode.Disposable {
     await Promise.all((picked ?? []).map(({ target }) => this.install(target)));
   }
 
-  async install(target: Project): Promise<void> {
-    const { root, folder, label, manager, args } = target;
-    const dir = root.toString();
-    if (this.installing.has(dir)) {
-      return;
+  /** Runs every step in order and stops at the first failure. Resolves to true if all succeeded. */
+  async install(target: Pick<MissingInstall, 'key' | 'label' | 'cwd' | 'folder' | 'steps'>): Promise<boolean> {
+    const { key } = target;
+    if (this.installing.has(key)) {
+      return false;
     }
-    this.installing.add(dir);
+    this.installing.add(key);
+    try {
+      for (const step of (await target.steps()) ?? []) {
+        if ((await this.runStep(target, step)) !== 0) {
+          return false;
+        }
+      }
+      return true;
+    } finally {
+      this.installing.delete(key);
+      this.stable.delete(key);
+    }
+  }
+
+  /** Resolves to the exit code, or undefined if the process was stopped or did not start. */
+  private async runStep(
+    { key, label, cwd, folder }: Pick<MissingInstall, 'key' | 'label' | 'cwd' | 'folder'>,
+    { name, command, args, shell }: InstallStep,
+  ): Promise<number | undefined> {
+    const options = { cwd: cwd.fsPath };
     const task = new vscode.Task(
-      { type: TASK_TYPE, dir },
+      { type: TASK_TYPE, dir: key, step: name },
       folder,
-      `install (${label})`,
-      manager,
-      new vscode.ShellExecution(manager, args, { cwd: root.fsPath }),
+      `${name} (${label})`,
+      'install',
+      shell ? new vscode.ShellExecution(command, args, options) : new vscode.ProcessExecution(command, args, options),
       [],
     );
     task.presentationOptions = { reveal: vscode.TaskRevealKind.Always, panel: vscode.TaskPanelKind.Dedicated, clear: true };
+    const isOurs = ({ definition }: vscode.Task) =>
+      definition.type === TASK_TYPE && definition.dir === key && definition.step === name;
+    const listeners: vscode.Disposable[] = [];
     try {
-      await vscode.tasks.executeTask(task);
-    } catch (error) {
-      this.installing.delete(dir);
-      throw error;
+      return await new Promise<number | undefined>((resolve, reject) => {
+        let exitCode: number | undefined;
+        listeners.push(
+          vscode.tasks.onDidEndTaskProcess((e) => {
+            if (isOurs(e.execution.task)) {
+              exitCode = e.exitCode;
+            }
+          }),
+          vscode.tasks.onDidEndTask((e) => {
+            if (isOurs(e.execution.task)) {
+              resolve(exitCode);
+            }
+          }),
+        );
+        vscode.tasks.executeTask(task).then(undefined, reject);
+      });
+    } finally {
+      listeners.forEach((l) => l.dispose());
     }
   }
 

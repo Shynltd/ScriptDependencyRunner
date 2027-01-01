@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { parsePackageJson } from './core.ts';
 import { scriptKey, type PackageInfo, type Scanner, type ScriptInfo } from './scanner.ts';
-import type { MissingInstall } from './installer.ts';
+import type { MissingInstall } from './dependencies.ts';
 import type { Runner } from './runner.ts';
 
 interface ScriptItem extends vscode.QuickPickItem {
@@ -131,12 +131,13 @@ export function buildHover(packages: PackageInfo[], runner: Runner, missing: Mis
   }
   const total = packages.reduce((sum, p) => sum + p.scripts.length, 0);
   const more = total > count ? `${total - count} more: ` : '';
-  const managers = [...new Set(missing.map((m) => m.manager))];
+  const commands = [...new Set(missing.map((m) => m.command))];
   const install = missing.length
-    ? `$(warning) Dependencies not installed &nbsp;[$(cloud-download) ${managers.length === 1 ? managers[0] : ''} install](command:npmScriptRunner.install)\n\n`
+    ? `$(warning) ${[...new Set(missing.map((m) => m.problem))].join(', ')} &nbsp;[$(cloud-download) ${commands.length === 1 ? escapeText(commands[0]) : 'Install...'}](command:npmScriptRunner.install)\n\n`
     : '';
+  const search = count ? `${rows.join('\n')}\n\n${more}[$(search) Search scripts...](command:npmScriptRunner.run)` : '';
   const hover = new vscode.MarkdownString(
-    `${install}${rows.join('\n')}\n\n${more}[$(search) Search scripts...](command:npmScriptRunner.run)`,
+    install + search,
     true,
   );
   hover.supportHtml = true; // Only for the muted color; all script text is escaped.

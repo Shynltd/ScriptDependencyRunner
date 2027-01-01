@@ -1,14 +1,20 @@
 import * as vscode from 'vscode';
 import { parsePackageJson, splitArgs } from './core.ts';
 import { Scanner, type ScriptInfo } from './scanner.ts';
+import { createLister } from './dependencies.ts';
 import { Installer } from './installer.ts';
+import { NodeDependencies } from './nodeDependencies.ts';
+import { PythonDependencies, createVenvSteps, findVenv } from './pythonDependencies.ts';
 import { Runner } from './runner.ts';
+import { RequirementsGenerator } from './requirementsGenerator.ts';
 import { ScriptCodeLens, buildHover, buildItems, decodeKey, showPicker } from './ui.ts';
 
 export function activate(context: vscode.ExtensionContext) {
   const scanner = new Scanner();
   const runner = new Runner(context.workspaceState);
-  const installer = new Installer(scanner, context.workspaceState);
+  const python = new PythonDependencies();
+  const generator = new RequirementsGenerator(python);
+  const installer = new Installer(scanner, [new NodeDependencies(), python, generator], context.workspaceState);
 
   const runWithArgs = async (script: ScriptInfo) => {
     const input = await vscode.window.showInputBox({
@@ -66,19 +72,60 @@ export function activate(context: vscode.ExtensionContext) {
     }
   };
 
+  const createVenv = async () => {
+    const files = await python.findFiles();
+    const candidates = new Map(
+      [...files.map((file) => vscode.Uri.joinPath(file, '..')), ...(vscode.workspace.workspaceFolders ?? []).map((f) => f.uri)].map(
+        (dir) => [dir.toString(), dir],
+      ),
+    );
+    const items = [...candidates.values()].map((dir) => {
+      const hasRequirements = files.some((file) => vscode.Uri.joinPath(file, '..').toString() === dir.toString());
+      return {
+        label: vscode.workspace.asRelativePath(dir),
+        description: hasRequirements ? 'installs requirements.txt' : undefined,
+        dir,
+        hasRequirements,
+      };
+    });
+    const picked =
+      items.length > 1
+        ? await vscode.window.showQuickPick(items, { placeHolder: 'Folder for the new .venv' })
+        : items[0];
+    const folder = picked && vscode.workspace.getWorkspaceFolder(picked.dir);
+    if (!picked || !folder) {
+      return;
+    }
+    const { dir, hasRequirements } = picked;
+    const existing = await findVenv(dir, { ...folder, uri: dir }, createLister());
+    if (existing) {
+      void vscode.window.showInformationMessage(`A virtual environment already exists: ${existing.prefix}`);
+      return;
+    }
+    await installer.install({
+      key: vscode.Uri.joinPath(dir, 'requirements.txt').toString(),
+      label: picked.label,
+      cwd: dir,
+      folder,
+      steps: () => createVenvSteps(dir.fsPath, hasRequirements ? 'requirements.txt' : undefined),
+    });
+  };
+
   const status = vscode.window.createStatusBarItem('npmScriptRunner.status', vscode.StatusBarAlignment.Left, 0);
   status.name = 'NPM Script Runner';
-  status.command = 'npmScriptRunner.run';
   const updateStatus = async () => {
     const packages = await scanner.packages();
-    if (!packages.length) {
+    if (!packages.length && !installer.missing.length) {
       status.hide();
       return;
     }
+    status.command = packages.length ? 'npmScriptRunner.run' : 'npmScriptRunner.install';
     const running = packages.flatMap((p) => p.scripts).filter((s) => runner.isRunning(s.key));
     status.text = running.length
       ? `$(sync~spin) ${running.length === 1 ? running[0].name : `${running.length} scripts`}`
-      : '$(play) Scripts';
+      : packages.length
+        ? '$(play) Scripts'
+        : '$(warning) Install dependencies';
     status.tooltip = buildHover(packages, runner, installer.missing);
     status.show();
   };
@@ -107,15 +154,22 @@ export function activate(context: vscode.ExtensionContext) {
     scanner,
     runner,
     installer,
+    generator,
     status,
     register('npmScriptRunner.run', () => showPicker(scanner, runner, 'run', perform)),
     register('npmScriptRunner.debug', () => showPicker(scanner, runner, 'debug', perform)),
     register('npmScriptRunner.rerun', rerun),
     register('npmScriptRunner.stop', stopAny),
     register('npmScriptRunner.install', () => installer.run()),
-    register('npmScriptRunner.openManifest', (encoded: string) =>
-      vscode.window.showTextDocument(vscode.Uri.parse(decodeKey(encoded))),
-    ),
+    register('npmScriptRunner.createVenv', createVenv),
+    register('npmScriptRunner.createRequirements', () => generator.run()),
+    register('npmScriptRunner.openManifest', async (encoded: string) => {
+      const uri = vscode.Uri.parse(decodeKey(encoded));
+      const { type } = await vscode.workspace.fs.stat(uri);
+      return type & vscode.FileType.Directory
+        ? vscode.commands.executeCommand('revealInExplorer', uri)
+        : vscode.window.showTextDocument(uri);
+    }),
     register('npmScriptRunner.refresh', () => scanner.refresh()),
     registerItem('run', (s) => runner.run(s)),
     registerItem('restart', (s) => runner.rerun(s)),
